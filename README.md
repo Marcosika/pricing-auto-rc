@@ -28,6 +28,7 @@ de modélisation, cadre de validation et proposition de variables. **Aucun modè
 | `analyses/` | Scripts qui ont servi aux décisions (versions a/b/c, années 2003/2004, sélection des variables) ; fonctions communes dans `analyses/outils.py`. |
 | `tests/` | Tests unitaires pytest de `prep_rc.py`, `eda_rc.py` et des scripts d'analyse (71 tests). |
 | `pytest.ini` | Configuration des tests (dossier `tests/`). |
+| `CLAUDE.md` | Consignes lues automatiquement par Claude Code (règles de travail, décisions, état d'avancement). |
 | `data/pricing_train.parquet` | La base (2,6 Mo). |
 | `requirements.txt` | Bibliothèques Python et versions utilisées. |
 
@@ -222,6 +223,7 @@ Conséquence : une validation « entraîner sur 2003, tester sur 2004 » serait 
 | 27/11 | Rechargement de l'écrêtement par **calage global final**, calculé sur des prédictions hors échantillon. |
 | 28/11 | Le travail continue dans le **notebook v2** uniquement (pas de nouveau notebook). |
 | 04/12 | Code remis au propre immédiatement (scripts avec `main()`, `outils.py` commun, docstrings, tests de tous les modules) ; règle : chaque action à venir livre un code propre et testé. |
+| 04/12 | Ajout de `CLAUDE.md` pour reprendre le travail avec Claude sur un autre appareil (MacBook). |
 
 **Pourquoi un calage plutôt qu'un rechargement de la cible ?** On modélise la charge écrêtée, puis on multiplie les
 prédictions par `Σ poids × charge brute / Σ poids × prédiction hors échantillon`. Avec un GLM à lien log, c'est
