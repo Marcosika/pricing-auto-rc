@@ -26,6 +26,7 @@ de modélisation, cadre de validation et proposition de variables. **Aucun modè
 | `eda_rc.py` | Module d'exploration (lecture seule) : indicateurs, fiches variables, graphiques plotly. |
 | `prep_rc.py` | Module de préparation : variable croisée, regroupements de modalités, poids, groupes de police, plis, calage, observé / prédit. |
 | `analyses/` | Scripts autonomes qui ont servi aux décisions (versions a/b/c, années 2003/2004, sélection des variables). |
+| `tests/` | Tests unitaires (pytest) des fonctions de `prep_rc.py` qui alimentent le modèle. |
 | `data/pricing_train.parquet` | La base (2,6 Mo). |
 | `requirements.txt` | Bibliothèques Python et versions utilisées. |
 
@@ -61,6 +62,25 @@ python analyses/annees_2003_2004.py
 | `analyses/annees_2003_2004.py` | 2004 est-elle une vraie année de plus ? |
 | `analyses/selection.py` | Apport de chaque variable (test « sans la variable »). |
 | `analyses/selection2.py` | Apport de chaque variable autour du noyau retenu. |
+
+### Tests unitaires
+
+```bash
+python -m pytest
+```
+
+28 tests sur les fonctions de `prep_rc.py` qui alimentent directement le modèle : variable croisée, regroupements
+(correspondance, clés numériques, ordre, modalité inconnue refusée, colonne d'origine intacte), groupes de police,
+plis (un groupe dans un seul pli, reproductibilité, équilibre, détection d'une fuite), calage global (pondéré,
+retour à la charge brute) et observé / prédit (alignement du niveau, ordre des modalités, ratio). La plupart utilisent de
+petites tables fabriquées à la main (exécution en quelques secondes) ; 5 tests vérifient en plus les règles sur la
+vraie base et sont ignorés si `data/pricing_train.parquet` est absent.
+
+Les tests ont été contrôlés en introduisant volontairement des bugs (calage non pondéré, plis qui fuient, ordre non
+vérifié) : chacun est détecté.
+
+**Pas encore fait (prévu à la fin du projet)** : tests de `eda_rc.py`, et remise au propre des scripts de `analyses/`
+(fonctions documentées, `main()`, suppression du code dupliqué et de `exec`).
 
 ## 3. Les données
 
@@ -193,6 +213,7 @@ Conséquence : une validation « entraîner sur 2003, tester sur 2004 » serait 
 | 27/11 | **Validation croisée groupée par numéro de police** ; 2003 → 2004 en contrôle de stabilité seulement. |
 | 27/11 | Rechargement de l'écrêtement par **calage global final**, calculé sur des prédictions hors échantillon. |
 | 28/11 | Le travail continue dans le **notebook v2** uniquement (pas de nouveau notebook). |
+| 04/12 | Tests unitaires de `prep_rc.py` tout de suite ; le reste de la remise au propre du code à la fin. |
 
 **Pourquoi un calage plutôt qu'un rechargement de la cible ?** On modélise la charge écrêtée, puis on multiplie les
 prédictions par `Σ poids × charge brute / Σ poids × prédiction hors échantillon`. Avec un GLM à lien log, c'est

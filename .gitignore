@@ -12,3 +12,5 @@
 !data/pricing_train.parquet
 !analyses/
 !analyses/*.py
+!tests/
+!tests/*.py
