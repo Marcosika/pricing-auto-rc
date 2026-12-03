@@ -14,3 +14,4 @@
 !analyses/*.py
 !tests/
 !tests/*.py
+!pytest.ini

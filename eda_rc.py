@@ -51,14 +51,20 @@ def setup(renderer: str | None = None) -> None:
 
 
 def _line_kw(color: str) -> dict:
+    """Style commun des courbes : trait de 2 px et marqueurs de 8 px de la même couleur."""
     return dict(mode="lines+markers", line=dict(width=2, color=color), marker=dict(size=8, color=color))
 
 
 def _n_versions(d: pd.DataFrame) -> int:
+    """Nombre de versions (a, b, c) dans la table ; 1 si la colonne `version` est absente.
+
+    Sert à exprimer les sommes en polices-années (chaque police-année apparaît une fois par version).
+    """
     return int(d["version"].nunique()) if "version" in d else 1
 
 
 def is_numeric(s: pd.Series) -> bool:
+    """Vrai pour une colonne numérique, hors booléens (traités comme des modalités)."""
     return pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s)
 
 
@@ -75,8 +81,11 @@ def _sort_key(v):
     return (1, float(m.group(2)), m.group(1)) if m else (1, np.inf, s)
 
 
-def _order(index, d: pd.DataFrame | None = None, col: str | None = None) -> list:
-    """Ordre des modalités : ordre propre d'une catégorie ordonnée, sinon tri numérique puis alphabétique."""
+def ordre_modalites(index, d: pd.DataFrame | None = None, col: str | None = None) -> list:
+    """Ordre d'affichage des modalités.
+
+    Ordre propre d'une catégorie ordonnée ; sinon tri numérique (naturel : P2 < P10), puis alphabétique.
+    """
     if d is not None and col is not None and isinstance(d[col].dtype, pd.CategoricalDtype) and d[col].cat.ordered:
         cats = [str(c) for c in d[col].cat.categories]
         return [c for c in cats if c in set(index)] + [i for i in index if i not in cats]
@@ -84,7 +93,10 @@ def _order(index, d: pd.DataFrame | None = None, col: str | None = None) -> list
 
 
 def bins(d: pd.DataFrame, col: str, n_bins: int = 10, max_levels: int = 20) -> pd.Series:
-    """Variable en modalités (texte) : quantiles si numérique avec plus de `max_levels` valeurs, « (manquant) » sinon."""
+    """Variable en modalités (texte), « (manquant) » pour les valeurs absentes.
+
+    Une numérique avec plus de `max_levels` valeurs distinctes est découpée en `n_bins` quantiles.
+    """
     x = d[col]
     if is_numeric(x) and x.nunique() > max_levels:
         edges = np.unique(np.quantile(x.dropna(), np.linspace(0, 1, n_bins + 1)))
@@ -123,7 +135,7 @@ def portfolio(d: pd.DataFrame) -> pd.Series:
 def one_way(d: pd.DataFrame, col: str, n_bins: int = 10) -> pd.DataFrame:
     """Analyse univariée actuarielle d'une variable (modalités ordonnées)."""
     t = kpis(d.assign(_x=bins(d, col, n_bins)), "_x")
-    t = t.loc[_order(list(t.index), d, col)]
+    t = t.loc[ordre_modalites(list(t.index), d, col)]
     t.index.name = col
     return t
 
@@ -155,7 +167,10 @@ def numeric_summary(d: pd.DataFrame, cols: list[str]) -> pd.DataFrame:
 
 
 def categorical_summary(d: pd.DataFrame, cols: list[str], rare: float = 0.01) -> pd.DataFrame:
-    """Une ligne par variable catégorielle : modalités, modalités rares (< `rare` de l'exposition), écart de fréquence."""
+    """Une ligne par variable catégorielle : modalités, modalités rares et écart de fréquence.
+
+    Une modalité est rare si elle pèse moins de `rare` de l'exposition.
+    """
     rows = []
     for c in cols:
         t = one_way(d, c)
@@ -310,14 +325,17 @@ def mean_excess(x, n_points: int = 60) -> pd.DataFrame:
     """Fonction d'excès moyen e(u) = E[X − u | X > u] : croissante et linéaire ⇒ queue lourde (Pareto)."""
     x = np.sort(np.asarray(x, float))
     us = np.quantile(x, np.linspace(0.5, 0.995, n_points))
-    return pd.DataFrame([{"seuil": u, "excès_moyen": (x[x > u] - u).mean(), "n_au_dessus": int((x > u).sum())} for u in us])
+    lignes = [{"seuil": u, "excès_moyen": (x[x > u] - u).mean(), "n_au_dessus": int((x > u).sum())} for u in us]
+    return pd.DataFrame(lignes)
 
 
 def plot_mean_excess(d: pd.DataFrame, cap: float = 50_000):
+    """Courbe d'excès moyen du coût par sinistre (lignes sinistrées), avec le seuil d'écrêtement en pointillés."""
     pos = d.loc[d[NB] > 0]
     me = mean_excess((pos[CHARGE] / pos[NB])[lambda s: s > 0])
     fig = go.Figure(go.Scatter(x=me.seuil, y=me.excès_moyen, customdata=me.n_au_dessus, **_line_kw(PALETTE[1]),
-                               hovertemplate="seuil %{x:,.0f}<br>excès moyen %{y:,.0f}<br>%{customdata} au-dessus<extra></extra>"))
+                               hovertemplate="seuil %{x:,.0f}<br>excès moyen %{y:,.0f}"
+                                             "<br>%{customdata} au-dessus<extra></extra>"))
     fig.add_vline(x=cap, line=dict(dash="dash", color=MUTED))
     fig.update_layout(title="Excès moyen du coût par sinistre (pente croissante ⇒ queue lourde)", height=360)
     fig.update_xaxes(type="log", title_text="seuil u (log)")
@@ -333,21 +351,23 @@ def plot_variable(d: pd.DataFrame, col: str, n_bins: int = 10, title: str | None
     """
     dd = d.assign(_x=bins(d, col, n_bins))
     k = kpis(dd, "_x")
-    idx = _order(list(k.index), d, col)
+    idx = ordre_modalites(list(k.index), d, col)
     k = k.loc[idx]
     shares = {y: kpis(dd[dd.Year == y], "_x").part_expo.reindex(idx).fillna(0) for y in sorted(d.Year.unique())}
     fig = make_subplots(rows=4, cols=1, shared_xaxes=True, vertical_spacing=0.05, row_heights=[0.22, 0.26, 0.26, 0.26],
                         subplot_titles=("part de l'exposition (2003 vs 2004)", "fréquence (sinistres / police-année)",
                                         "coût moyen (charge / sinistre)", "prime pure (charge / police-année)"))
     for y, s in shares.items():
-        fig.add_trace(go.Bar(x=idx, y=s, name=str(int(y)), marker=dict(color=YEAR_COLOR.get(int(y), MUTED)), opacity=0.8,
+        fig.add_trace(go.Bar(x=idx, y=s, name=str(int(y)), opacity=0.8,
+                             marker=dict(color=YEAR_COLOR.get(int(y), MUTED)),
                              hovertemplate=f"{int(y)}<br>%{{x}} : %{{y:.1%}}<extra></extra>"), row=1, col=1)
     cd = np.stack([k.exposition, k.nb_sinistres], axis=-1)
     hov = "<br>exposition %{customdata[0]:,.0f}<br>sinistres %{customdata[1]:,.0f}<extra></extra>"
     fig.add_trace(go.Scatter(x=idx, y=k["fréquence"], showlegend=False, customdata=cd, **_line_kw(PALETTE[2]),
                              hovertemplate="%{x}<br>fréquence %{y:.4f}" + hov), row=2, col=1)
-    for c, name, color, r in (("coût_moyen", "brut", PALETTE[6], 3), ("coût_moyen_ecrete", "écrêté", PALETTE[3], 3),
-                              ("prime_pure", "brute", PALETTE[6], 4), ("prime_pure_ecretee", "écrêtée", PALETTE[3], 4)):
+    series = (("coût_moyen", "brut", PALETTE[6], 3), ("coût_moyen_ecrete", "écrêté", PALETTE[3], 3),
+              ("prime_pure", "brute", PALETTE[6], 4), ("prime_pure_ecretee", "écrêtée", PALETTE[3], 4))
+    for c, name, color, r in series:
         fig.add_trace(go.Scatter(x=idx, y=k[c], name=name, legendgroup=name.rstrip("e"), showlegend=(r == 3),
                                  customdata=cd, **_line_kw(color),
                                  hovertemplate="%{x}<br>" + c + " %{y:,.1f}" + hov), row=r, col=1)
@@ -383,7 +403,8 @@ def plot_numeric_distributions(d: pd.DataFrame, cols: list[str], n_cols: int = 2
                 xs, ys, w = (e[:-1] + e[1:]) / 2, h / h.sum(), np.diff(e)
             fig.add_trace(go.Bar(x=xs, y=ys, width=w, name=str(int(y)), legendgroup=str(int(y)), showlegend=(i == 0),
                                  marker=dict(color=YEAR_COLOR.get(int(y), MUTED)), opacity=0.6,
-                                 hovertemplate=f"{c} ({int(y)})<br>%{{x:.3g}} : %{{y:.2%}}<extra></extra>"), row=r, col=cc)
+                                 hovertemplate=f"{c} ({int(y)})<br>%{{x:.3g}} : %{{y:.2%}}<extra></extra>"),
+                          row=r, col=cc)
         fig.update_yaxes(tickformat=".0%", row=r, col=cc)
     fig.update_layout(title="Distributions des variables numériques (part des lignes, 2003 vs 2004)",
                       barmode="overlay", bargap=0, height=300 * n_rows + 120,
@@ -392,8 +413,10 @@ def plot_numeric_distributions(d: pd.DataFrame, cols: list[str], n_cols: int = 2
 
 
 def plot_boxes(d: pd.DataFrame, cols: list[str]):
-    """Boîtes à moustaches pré-calculées (quartiles, moustaches 1,5 × IQR) : valeurs extrêmes visibles sans stocker
-    les 140 000 points. Une facette par variable (échelles différentes)."""
+    """Boîtes à moustaches pré-calculées (quartiles, moustaches 1,5 × IQR), une facette par variable.
+
+    Les valeurs extrêmes restent visibles sans stocker les 140 000 points dans le notebook.
+    """
     fig = make_subplots(rows=1, cols=len(cols), subplot_titles=cols, horizontal_spacing=0.06)
     for i, c in enumerate(cols, start=1):
         x = d[c].dropna().astype(float)
@@ -408,8 +431,10 @@ def plot_boxes(d: pd.DataFrame, cols: list[str]):
                                      marker=dict(size=np.clip(4 + np.log1p(out.to_numpy()) * 2, 5, 14),
                                                  color=PALETTE[i % len(PALETTE)], opacity=0.6),
                                      customdata=out.to_numpy(),
-                                     hovertemplate=f"{c} = %{{y:g}}<br>%{{customdata}} lignes<extra></extra>"), row=1, col=i)
-    fig.update_layout(title="Boîtes à moustaches (points = valeurs au-delà de 1,5 × IQR, taille ∝ effectif)", height=420)
+                                     hovertemplate=f"{c} = %{{y:g}}<br>%{{customdata}} lignes<extra></extra>"),
+                          row=1, col=i)
+    fig.update_layout(title="Boîtes à moustaches (points = valeurs au-delà de 1,5 × IQR, taille ∝ effectif)",
+                      height=420)
     return fig
 
 
@@ -436,12 +461,14 @@ def plot_numeric_vs_targets(d: pd.DataFrame, cols: list[str], n_bins: int = 10, 
         t = one_way(d, c, n_bins)
         fig.add_trace(go.Scatter(x=list(t.index), y=t["fréquence"], showlegend=False, customdata=t.exposition,
                                  **_line_kw(PALETTE[2]),
-                                 hovertemplate=f"{c} %{{x}}<br>fréquence %{{y:.4f}}<br>exposition %{{customdata:,.0f}}<extra></extra>"),
+                                 hovertemplate=f"{c} %{{x}}<br>fréquence %{{y:.4f}}"
+                                               "<br>exposition %{customdata:,.0f}<extra></extra>"),
                       row=r, col=cc)
         fig.add_hline(y=tot["fréquence"], line=dict(color=MUTED, dash="dot", width=1), row=r, col=cc)
         fig.update_xaxes(type="category", row=r, col=cc)
     fig.update_yaxes(rangemode="tozero")
-    fig.update_layout(title="Fréquence par tranche — variables numériques (pointillés = moyenne)", height=300 * n_rows + 80)
+    fig.update_layout(title="Fréquence par tranche — variables numériques (pointillés = moyenne)",
+                      height=300 * n_rows + 80)
     return fig
 
 
@@ -456,17 +483,19 @@ def plot_categorical_shares(d: pd.DataFrame, cols: list[str], n_cols: int = 3, r
         colors = [PALETTE[7] if p < rare else PALETTE[0] for p in t.part_expo]
         fig.add_trace(go.Bar(x=list(t.index), y=t.part_expo, marker=dict(color=colors), showlegend=False,
                              customdata=t.exposition,
-                             hovertemplate=f"{c} = %{{x}}<br>%{{y:.1%}} de l'exposition<br>%{{customdata:,.0f}} polices-années<extra></extra>"),
+                             hovertemplate=f"{c} = %{{x}}<br>%{{y:.1%}} de l'exposition"
+                                           "<br>%{customdata:,.0f} polices-années<extra></extra>"),
                       row=r, col=cc)
         fig.update_xaxes(type="category", tickangle=-35, row=r, col=cc)
         fig.update_yaxes(tickformat=".0%", row=r, col=cc)
-    fig.update_layout(title=f"Répartition des variables catégorielles (rouge : modalité < {rare:.0%} de l'exposition)",
+    fig.update_layout(title=f"Répartition des variables catégorielles "
+                            f"(rouge : modalité < {rare:.0%} de l'exposition)",
                       height=330 * n_rows + 80)
     return fig
 
 
 def plot_categorical_vs_targets(d: pd.DataFrame, cols: list[str], n_cols: int = 3):
-    """Une facette par variable catégorielle : fréquence par modalité, barres d'erreur ± 2 écarts-types (Poisson)."""
+    """Une facette par variable catégorielle : fréquence par modalité, barres d'erreur ± 2σ (Poisson)."""
     n_rows = int(np.ceil(len(cols) / n_cols))
     fig = make_subplots(rows=n_rows, cols=n_cols, subplot_titles=cols, vertical_spacing=0.12, horizontal_spacing=0.06)
     tot = portfolio(d)
@@ -475,9 +504,11 @@ def plot_categorical_vs_targets(d: pd.DataFrame, cols: list[str], n_cols: int = 
         t = one_way(d, c)
         err = 2 * np.sqrt(t.nb_sinistres) / t.exposition
         fig.add_trace(go.Scatter(x=list(t.index), y=t["fréquence"], mode="markers", showlegend=False,
-                                 marker=dict(size=9, color=PALETTE[2]), error_y=dict(array=err, color=MUTED, thickness=1),
+                                 marker=dict(size=9, color=PALETTE[2]),
+                                 error_y=dict(array=err, color=MUTED, thickness=1),
                                  customdata=t.exposition,
-                                 hovertemplate=f"{c} = %{{x}}<br>fréquence %{{y:.4f}}<br>exposition %{{customdata:,.0f}}<extra></extra>"),
+                                 hovertemplate=f"{c} = %{{x}}<br>fréquence %{{y:.4f}}"
+                                               "<br>exposition %{customdata:,.0f}<extra></extra>"),
                       row=r, col=cc)
         fig.add_hline(y=tot["fréquence"], line=dict(color=MUTED, dash="dot", width=1), row=r, col=cc)
         fig.update_xaxes(type="category", tickangle=-35, row=r, col=cc)
@@ -494,35 +525,40 @@ def plot_ranking(t: pd.DataFrame, col: str = "écart moyen fréquence (%)"):
     colors = [PALETTE[0] if g == "numérique" else PALETTE[1] for g in t.groupe]
     fig = go.Figure(go.Bar(y=list(t.index), x=t[col], orientation="h", marker=dict(color=colors),
                            customdata=np.stack([t.groupe, t["ratio fréquence max/min"]], axis=-1),
-                           hovertemplate="%{y} (%{customdata[0]})<br>%{x:.2f} %<br>max/min %{customdata[1]:.2f}<extra></extra>"))
+                           hovertemplate="%{y} (%{customdata[0]})<br>%{x:.2f} %"
+                                         "<br>max/min %{customdata[1]:.2f}<extra></extra>"))
     fig.update_layout(title=f"Pouvoir discriminant brut — {col} (bleu : numérique, orange : catégorielle)",
                       height=26 * len(t) + 160, margin=dict(l=170))
     return fig
 
 
 def plot_drift(t: pd.DataFrame):
+    """Barres du PSI 2004 vs 2003 (table de `drift_table`) : vert < 0,1 ; orange 0,1 à 0,25 ; rouge > 0,25."""
     t = t.sort_values("PSI 2004 vs 2003")
     colors = [PALETTE[2] if p < 0.1 else (PALETTE[3] if p < 0.25 else PALETTE[7]) for p in t["PSI 2004 vs 2003"]]
     fig = go.Figure(go.Bar(y=list(t.index), x=t["PSI 2004 vs 2003"], orientation="h", marker=dict(color=colors),
                            hovertemplate="%{y}<br>PSI %{x:.4f}<extra></extra>"))
     for v in (0.1, 0.25):
         fig.add_vline(x=v, line=dict(dash="dot", color=MUTED))
-    fig.update_layout(title="Stabilité 2004 vs 2003 (PSI ; seuils 0,1 et 0,25)", height=26 * len(t) + 160, margin=dict(l=170))
+    fig.update_layout(title="Stabilité 2004 vs 2003 (PSI ; seuils 0,1 et 0,25)", height=26 * len(t) + 160,
+                      margin=dict(l=170))
     return fig
 
 
-def plot_interaction(d: pd.DataFrame, a: str, b: str, value: str = "fréquence", n_bins: int = 6, min_expo: float = 100):
+def plot_interaction(d: pd.DataFrame, a: str, b: str, value: str = "fréquence", n_bins: int = 6,
+                     min_expo: float = 100):
     """Carte croisée a × b : `value` par cellule (cellules de moins de `min_expo` polices-années masquées)."""
     dd = d.assign(_a=bins(d, a, n_bins), _b=bins(d, b, n_bins))
     t = kpis(dd, ["_a", "_b"])
     z = t[value].where(t.exposition >= min_expo).unstack("_b")
     e = t.exposition.unstack("_b").reindex_like(z)
-    z = z.loc[_order(list(z.index), d, a), _order(list(z.columns), d, b)]
+    z = z.loc[ordre_modalites(list(z.index), d, a), ordre_modalites(list(z.columns), d, b)]
     e = e.loc[z.index, z.columns]
     fmt = ".3f" if value == "fréquence" else ",.0f"
     fig = go.Figure(go.Heatmap(z=z.to_numpy(), x=list(z.columns), y=list(z.index), colorscale="Blues",
                                customdata=e.to_numpy(), texttemplate="%{z:" + fmt + "}",
-                               hovertemplate=f"{a} %{{y}} × {b} %{{x}}<br>{value} %{{z:{fmt}}}<br>exposition %{{customdata:,.0f}}<extra></extra>"))
+                               hovertemplate=f"{a} %{{y}} × {b} %{{x}}<br>{value} %{{z:{fmt}}}"
+                                             "<br>exposition %{customdata:,.0f}<extra></extra>"))
     fig.update_xaxes(type="category", title_text=b)
     fig.update_yaxes(type="category", title_text=a)
     fig.update_layout(title=f"Interaction {a} × {b} — {value} (cases vides : moins de {min_expo:g} polices-années)",
@@ -531,21 +567,29 @@ def plot_interaction(d: pd.DataFrame, a: str, b: str, value: str = "fréquence",
 
 
 def plot_crosstab(d: pd.DataFrame, a: str, b: str):
-    """Croisement a × b : part de l'exposition (gauche) et fréquence (droite) par case ; case vide = combinaison absente."""
+    """Croisement a × b : part de l'exposition (gauche) et fréquence (droite) par case.
+
+    Une case vide est une combinaison jamais observée.
+    """
     k = kpis(d, [a, b])
-    ra, rb = _order([str(x) for x in d[a].dropna().unique()], d, a), _order([str(x) for x in d[b].dropna().unique()], d, b)
+    ra = ordre_modalites([str(x) for x in d[a].dropna().unique()], d, a)
+    rb = ordre_modalites([str(x) for x in d[b].dropna().unique()], d, b)
     k.index = k.index.set_levels([lvl.astype(str) for lvl in k.index.levels])
     share = k.part_expo.unstack(b).reindex(index=ra, columns=rb)
     freq = k["fréquence"].unstack(b).reindex(index=ra, columns=rb)
     expo = k.exposition.unstack(b).reindex(index=ra, columns=rb)
     fig = make_subplots(rows=1, cols=2, subplot_titles=("part de l'exposition", "fréquence"), horizontal_spacing=0.06)
-    fig.add_trace(go.Heatmap(z=share.to_numpy(), x=rb, y=ra, colorscale="Blues", showscale=False, texttemplate="%{z:.1%}",
+    fig.add_trace(go.Heatmap(z=share.to_numpy(), x=rb, y=ra, colorscale="Blues", showscale=False,
+                             texttemplate="%{z:.1%}",
                              customdata=expo.to_numpy(),
-                             hovertemplate=f"{a} %{{y}}<br>{b} %{{x}}<br>%{{z:.1%}} de l'exposition<br>%{{customdata:,.0f}} polices-années<extra></extra>"),
+                             hovertemplate=f"{a} %{{y}}<br>{b} %{{x}}<br>%{{z:.1%}} de l'exposition"
+                                           "<br>%{customdata:,.0f} polices-années<extra></extra>"),
                   row=1, col=1)
-    fig.add_trace(go.Heatmap(z=freq.to_numpy(), x=rb, y=ra, colorscale="Greens", showscale=False, texttemplate="%{z:.4f}",
+    fig.add_trace(go.Heatmap(z=freq.to_numpy(), x=rb, y=ra, colorscale="Greens", showscale=False,
+                             texttemplate="%{z:.4f}",
                              customdata=expo.to_numpy(),
-                             hovertemplate=f"{a} %{{y}}<br>{b} %{{x}}<br>fréquence %{{z:.4f}}<br>%{{customdata:,.0f}} polices-années<extra></extra>"),
+                             hovertemplate=f"{a} %{{y}}<br>{b} %{{x}}<br>fréquence %{{z:.4f}}"
+                                           "<br>%{customdata:,.0f} polices-années<extra></extra>"),
                   row=1, col=2)
     fig.update_xaxes(type="category", title_text=b)
     fig.update_yaxes(type="category", autorange="reversed")
@@ -563,9 +607,11 @@ def plot_versions(d: pd.DataFrame):
     fig.add_trace(go.Bar(x=x, y=t["fréquence"], marker=dict(color=PALETTE[2]), showlegend=False,
                          hovertemplate="version %{x}<br>%{y:.4f}<extra></extra>"), row=1, col=1)
     for j, (a, b) in enumerate((("coût_moyen", "coût_moyen_ecrete"), ("prime_pure", "prime_pure_ecretee")), start=2):
-        fig.add_trace(go.Bar(x=x, y=t[a], name="brut", marker=dict(color=PALETTE[6]), showlegend=(j == 2), legendgroup="brut",
+        fig.add_trace(go.Bar(x=x, y=t[a], name="brut", marker=dict(color=PALETTE[6]),
+                             showlegend=(j == 2), legendgroup="brut",
                              hovertemplate="version %{x}<br>brut %{y:,.1f}<extra></extra>"), row=1, col=j)
-        fig.add_trace(go.Bar(x=x, y=t[b], name="écrêté", marker=dict(color=PALETTE[3]), showlegend=(j == 2), legendgroup="ecrete",
+        fig.add_trace(go.Bar(x=x, y=t[b], name="écrêté", marker=dict(color=PALETTE[3]),
+                             showlegend=(j == 2), legendgroup="ecrete",
                              hovertemplate="version %{x}<br>écrêté %{y:,.1f}<extra></extra>"), row=1, col=j)
     fig.update_xaxes(type="category")
     fig.update_layout(title="Indicateurs par version a / b / c", height=400, barmode="group",
@@ -580,14 +626,16 @@ def plot_observe_predit(t: pd.DataFrame, title: str | None = None, label: str = 
     """
     x = [str(i) for i in t.index]
     fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.06, row_heights=[0.2, 0.4, 0.4],
-                        subplot_titles=("exposition (polices-années)", f"{label} observée et prédite", "observé / prédit (±2σ)"))
+                        subplot_titles=("exposition (polices-années)", f"{label} observée et prédite",
+                                        "observé / prédit (±2σ)"))
     fig.add_trace(go.Bar(x=x, y=t.exposition, marker=dict(color=GRID), showlegend=False,
                          hovertemplate="%{x}<br>%{y:,.0f} polices-années<extra></extra>"), row=1, col=1)
     fig.add_trace(go.Scatter(x=x, y=t["observé / expo"], name="observé", **_line_kw(PALETTE[1]),
                              hovertemplate="%{x}<br>observé %{y:.4g}<extra></extra>"), row=2, col=1)
     fig.add_trace(go.Scatter(x=x, y=t["prédit / expo"], name="prédit", **_line_kw(PALETTE[0]),
                              hovertemplate="%{x}<br>prédit %{y:.4g}<extra></extra>"), row=2, col=1)
-    fig.add_trace(go.Scatter(x=x + x[::-1], y=list(1 + t["±2σ"]) + list((1 - t["±2σ"])[::-1]), fill="toself", mode="lines",
+    bande_haute, bande_basse = list(1 + t["±2σ"]), list((1 - t["±2σ"])[::-1])
+    fig.add_trace(go.Scatter(x=x + x[::-1], y=bande_haute + bande_basse, fill="toself", mode="lines",
                              fillcolor="rgba(82,81,78,0.12)", line=dict(width=0), hoverinfo="skip", showlegend=False),
                   row=3, col=1)
     colors = [PALETTE[7] if h else PALETTE[2] for h in t["hors intervalle"]]
@@ -598,6 +646,7 @@ def plot_observe_predit(t: pd.DataFrame, title: str | None = None, label: str = 
     fig.update_xaxes(type="category", categoryorder="array", categoryarray=x)
     fig.update_yaxes(rangemode="tozero", row=2, col=1)
     k = t.attrs.get("facteur_alignement", 1.0)
-    fig.update_layout(title=title or f"Observé / prédit — {t.index.name} (niveau aligné ×{k:.3f} ; rouge : hors ±2σ)",
+    titre = f"Observé / prédit — {t.index.name} (niveau aligné ×{k:.3f} ; rouge : hors ±2σ)"
+    fig.update_layout(title=title or titre,
                       height=660, legend=dict(orientation="h", y=-0.08, x=1, xanchor="right"))
     return fig

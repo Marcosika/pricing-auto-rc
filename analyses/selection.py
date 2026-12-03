@@ -1,49 +1,61 @@
-"""Sélection des variables : GLM fréquence (Poisson) et prime pure écrêtée (Tweedie 1,5), validation croisée groupée par police, test « sans chaque variable ».
+"""Sélection des variables, étape 1 : apport de chaque variable dans le modèle complet.
 
-À lancer depuis la racine du dépôt : python analyses/selection.py
+GLM fréquence (Poisson) et prime pure écrêtée (Tweedie 1,5), 2 années, poids 1/3, 5 plis groupés par police.
+Pour chaque variable, on mesure la variation du D² quand on la retire du modèle complet (négatif = la variable
+aide), puis on compare quelques formes alternatives (tranches ou numérique).
+
+Usage (depuis la racine du dépôt) : python analyses/selection.py [--donnees chemin.parquet]
 """
-import sys, warnings; sys.path.insert(0, "."); warnings.filterwarnings("ignore")
-import numpy as np, pandas as pd, prep_rc as prep
-from sklearn.linear_model import PoissonRegressor, TweedieRegressor
-d=pd.read_parquet("data/pricing_train.parquet"); d["Year"]=d.Year.astype(int)
-d[["MaritalStatus","JobCode"]]=d[["MaritalStatus","JobCode"]].fillna("Inconnu")
-d["Garage_x_Marketing"]=prep.croiser(d,"Garage","Marketing")
-d,_=prep.appliquer_regroupements(d)
-d["poids"]=1/3; d["groupe_police"]=prep.groupe_police(d); d["pli"]=prep.plis_groupes(d.groupe_police)
-d["BM_log"]=np.log(d.BonusMalus/50); d["BM_tr"]=pd.cut(d.BonusMalus,[0,50,60,70,85,100,999]).astype(str)
-d["Age_tr"]=pd.cut(d.DrivAge,[0,25,30,35,40,45,50,60,70,200]).astype(str)
-d["VehAge_tr"]=pd.cut(d.VehAge,[-1,1,3,5,7,9,11,14,200]).astype(str)
-d["Year_c"]=d.Year.astype(str)
-base_cat=["DrivGender","MaritalStatus_grp","PayFreq","JobCode_grp","VehClass_grp","VehPower_grp","VehGas","VehUsage_grp","Garage_x_Marketing","Area_grp","Region","Channel","LicenceNb_grp","Age_tr","VehAge_tr","Year_c"]
-base_num=["BM_log"]
-def X_of(cats,nums):
-    X=pd.get_dummies(d[cats].astype(str),drop_first=True).astype(float) if cats else pd.DataFrame(index=d.index)
-    for c in nums: X[c]=(d[c]-d[c].mean())/d[c].std()
-    return X.values
-def dev_p(y,mu,w): mu=np.clip(mu,1e-12,None); t=np.zeros_like(mu); p=y>0; t[p]=y[p]*np.log(y[p]/mu[p]); return 2*np.sum(w*(t-(y-mu)))
-def dev_tw(y,mu,w,p=1.5): mu=np.clip(mu,1e-12,None); return 2*np.sum(w*(np.power(np.clip(y,0,None),2-p)/((1-p)*(2-p))-y*mu**(1-p)/(1-p)+mu**(2-p)/(2-p)))
-def cv(cats,nums,cible="freq"):
-    X=X_of(cats,nums); w=d.poids.values
-    y=d.nb_sinistres_RC.values if cible=="freq" else d.charge_RC_ecretee.values
-    num=den=0
-    for k in range(5):
-        tr,te=(d.pli!=k).values,(d.pli==k).values
-        if cible=="freq": m=PoissonRegressor(alpha=1e-5,max_iter=3000); f=dev_p
-        else: m=TweedieRegressor(power=1.5,link="log",alpha=1e-5,max_iter=3000); f=dev_tw
-        m.fit(X[tr],y[tr],sample_weight=w[tr]); mu0=np.full(te.sum(),np.average(y[tr],weights=w[tr]))
-        num+=f(y[te],m.predict(X[te]),w[te]); den+=f(y[te],mu0,w[te])
-    return 1-num/den
-for cible in ["freq","pp"]:
-    full=cv(base_cat,base_num,cible); print(f"===== {cible}: D² complet = {full:.5f}")
-    rows=[]
-    for v in base_cat+base_num:
-        c=[x for x in base_cat if x!=v]; n=[x for x in base_num if x!=v]
-        rows.append((v, cv(c,n,cible)-full))
-    for v,g in sorted(rows,key=lambda r:r[1]): print(f"  sans {v:20s} ΔD² = {g*100:+.3f} pts")
-    if cible=="freq":
-        alt={"BM en tranches (au lieu de log)":(base_cat+["BM_tr"],[]),
-             "DrivAge numérique (au lieu de tranches)":([x for x in base_cat if x!="Age_tr"],base_num+["DrivAge"]),
-             "VehAge numérique (au lieu de tranches)":([x for x in base_cat if x!="VehAge_tr"],base_num+["VehAge"]),
-             "Garage+Marketing absents":([x for x in base_cat if x!="Garage_x_Marketing"],base_num),
-             "sans Region ni Channel":([x for x in base_cat if x not in("Region","Channel")],base_num)}
-        for k,(c,n) in alt.items(): print(f"  variante {k:40s} ΔD² = {(cv(c,n)-full)*100:+.3f} pts")
+from __future__ import annotations
+
+import pandas as pd
+
+from outils import (VARIABLES_CATEGORIELLES, VARIABLES_NUMERIQUES, charger_base, d2_validation_croisee,
+                    parser_commun, preparer_base_modele)
+
+
+def sans(liste: list[str], *retirees: str) -> list[str]:
+    """Copie de `liste` sans les éléments `retirees`."""
+    return [x for x in liste if x not in retirees]
+
+
+def test_retrait(d: pd.DataFrame, categorielles: list[str], numeriques: list[str],
+                 cible: str) -> tuple[float, pd.Series]:
+    """D² du modèle complet et variation du D² (en points de %) quand on retire chaque variable."""
+    complet = d2_validation_croisee(d, categorielles, numeriques, cible)
+    ecarts = {v: d2_validation_croisee(d, sans(categorielles, v), sans(numeriques, v), cible) - complet
+              for v in categorielles + numeriques}
+    return complet, (100 * pd.Series(ecarts, name="ΔD² (pts)")).sort_values()
+
+
+def variantes_de_forme(d: pd.DataFrame, categorielles: list[str], numeriques: list[str]) -> pd.Series:
+    """Variation du D² fréquence (points de %) pour des formes alternatives, par rapport au modèle complet."""
+    complet = d2_validation_croisee(d, categorielles, numeriques)
+    variantes = {
+        "BonusMalus en tranches (au lieu du log)":
+            (categorielles + ["BonusMalus_tranche"], sans(numeriques, "BonusMalus_log")),
+        "DrivAge numérique (au lieu des tranches)":
+            (sans(categorielles, "DrivAge_tranche"), numeriques + ["DrivAge"]),
+        "VehAge numérique (au lieu des tranches)":
+            (sans(categorielles, "VehAge_tranche"), numeriques + ["VehAge"]),
+        "sans Garage_x_Marketing": (sans(categorielles, "Garage_x_Marketing"), numeriques),
+        "sans Region ni Channel": (sans(categorielles, "Region", "Channel"), numeriques),
+    }
+    ecarts = {nom: d2_validation_croisee(d, cat, num) - complet for nom, (cat, num) in variantes.items()}
+    return 100 * pd.Series(ecarts, name="ΔD² (pts)")
+
+
+def main() -> None:
+    """Affiche le test de retrait pour les deux cibles, puis les variantes de forme."""
+    args = parser_commun(__doc__.splitlines()[0]).parse_args()
+    d = preparer_base_modele(charger_base(args.donnees))
+    for cible in ("frequence", "prime_pure"):
+        complet, ecarts = test_retrait(d, VARIABLES_CATEGORIELLES, VARIABLES_NUMERIQUES, cible)
+        print(f"===== {cible} : D² du modèle complet = {complet:.5f}")
+        print(ecarts.round(3).to_string())
+    print("\n===== variantes de forme (fréquence)")
+    print(variantes_de_forme(d, VARIABLES_CATEGORIELLES, VARIABLES_NUMERIQUES).round(3).to_string())
+
+
+if __name__ == "__main__":
+    main()

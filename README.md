@@ -25,8 +25,9 @@ de modélisation, cadre de validation et proposition de variables. **Aucun modè
 | `Pricng_project.ipynb` | Version 1 : `MaritalStatus` et `JobCode` supprimés (plus de 50 % de manquants). EDA et préparation, sans le cadre de modélisation. |
 | `eda_rc.py` | Module d'exploration (lecture seule) : indicateurs, fiches variables, graphiques plotly. |
 | `prep_rc.py` | Module de préparation : variable croisée, regroupements de modalités, poids, groupes de police, plis, calage, observé / prédit. |
-| `analyses/` | Scripts autonomes qui ont servi aux décisions (versions a/b/c, années 2003/2004, sélection des variables). |
-| `tests/` | Tests unitaires (pytest) des fonctions de `prep_rc.py` qui alimentent le modèle. |
+| `analyses/` | Scripts qui ont servi aux décisions (versions a/b/c, années 2003/2004, sélection des variables) ; fonctions communes dans `analyses/outils.py`. |
+| `tests/` | Tests unitaires pytest de `prep_rc.py`, `eda_rc.py` et des scripts d'analyse (71 tests). |
+| `pytest.ini` | Configuration des tests (dossier `tests/`). |
 | `data/pricing_train.parquet` | La base (2,6 Mo). |
 | `requirements.txt` | Bibliothèques Python et versions utilisées. |
 
@@ -54,6 +55,8 @@ Les scripts d'analyse se lancent aussi depuis la racine, par exemple :
 python analyses/annees_2003_2004.py
 ```
 
+Chaque script a un `main()` et accepte l'option `--donnees` pour lire un autre fichier (`python analyses/selection.py --help`). Tout le calcul commun (chargement, préparation identique au notebook v2, déviances, validation croisée groupée) est dans `analyses/outils.py`.
+
 | Script | Question traitée |
 |---|---|
 | `analyses/versions_abc.py` | Que représente la colonne `version` ? |
@@ -69,18 +72,23 @@ python analyses/annees_2003_2004.py
 python -m pytest
 ```
 
-28 tests sur les fonctions de `prep_rc.py` qui alimentent directement le modèle : variable croisée, regroupements
-(correspondance, clés numériques, ordre, modalité inconnue refusée, colonne d'origine intacte), groupes de police,
-plis (un groupe dans un seul pli, reproductibilité, équilibre, détection d'une fuite), calage global (pondéré,
-retour à la charge brute) et observé / prédit (alignement du niveau, ordre des modalités, ratio). La plupart utilisent de
-petites tables fabriquées à la main (exécution en quelques secondes) ; 5 tests vérifient en plus les règles sur la
-vraie base et sont ignorés si `data/pricing_train.parquet` est absent.
+71 tests, exécutés en quelques secondes :
 
-Les tests ont été contrôlés en introduisant volontairement des bugs (calage non pondéré, plis qui fuient, ordre non
-vérifié) : chacun est détecté.
+| Fichier | Ce qui est testé |
+|---|---|
+| `tests/test_prep_rc.py` (28) | variable croisée ; regroupements (correspondance, clés numériques, ordre, modalité inconnue refusée, colonne d'origine intacte) ; règles validées ; groupes de police ; plis (un groupe dans un seul pli, reproductibilité, équilibre, détection d'une fuite) ; calage global ; observé / prédit |
+| `tests/test_eda_rc.py` (20) | tri des modalités (P2 < P10, intervalles négatifs, catégories ordonnées) ; découpage ; indicateurs divisés par le nombre de versions ; V de Cramér ; PSI ; excès moyen ; construction des graphiques |
+| `tests/test_analyses.py` (23) | chaque script s'importe sans rien exécuter, a un `main()` et des fonctions toutes documentées ; déviances de Poisson et de Tweedie ; matrice du GLM ; la validation croisée détecte une variable utile et ignore une variable de bruit ; fonctions propres à chaque script |
 
-**Pas encore fait (prévu à la fin du projet)** : tests de `eda_rc.py`, et remise au propre des scripts de `analyses/`
-(fonctions documentées, `main()`, suppression du code dupliqué et de `exec`).
+La plupart des tests utilisent de petites tables fabriquées à la main ; ceux qui vérifient la vraie base sont ignorés si
+`data/pricing_train.parquet` est absent. Les tests de `prep_rc.py` ont été contrôlés en introduisant volontairement des
+bugs (calage non pondéré, plis qui fuient, ordre non vérifié) : chacun est détecté.
+
+### Règles d'écriture du code
+
+Toute modification doit laisser le code propre : fonctions avec docstring, une instruction par ligne et des noms
+lisibles, lignes de 120 caractères au plus, pas de code dupliqué, scripts avec `main()`, et **tests pytest pour
+toute nouvelle fonction** (`python -m pytest` doit passer avant chaque commit).
 
 ## 3. Les données
 
@@ -213,7 +221,7 @@ Conséquence : une validation « entraîner sur 2003, tester sur 2004 » serait 
 | 27/11 | **Validation croisée groupée par numéro de police** ; 2003 → 2004 en contrôle de stabilité seulement. |
 | 27/11 | Rechargement de l'écrêtement par **calage global final**, calculé sur des prédictions hors échantillon. |
 | 28/11 | Le travail continue dans le **notebook v2** uniquement (pas de nouveau notebook). |
-| 04/12 | Tests unitaires de `prep_rc.py` tout de suite ; le reste de la remise au propre du code à la fin. |
+| 04/12 | Code remis au propre immédiatement (scripts avec `main()`, `outils.py` commun, docstrings, tests de tous les modules) ; règle : chaque action à venir livre un code propre et testé. |
 
 **Pourquoi un calage plutôt qu'un rechargement de la cible ?** On modélise la charge écrêtée, puis on multiplie les
 prédictions par `Σ poids × charge brute / Σ poids × prédiction hors échantillon`. Avec un GLM à lien log, c'est

@@ -8,6 +8,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from eda_rc import bins, ordre_modalites   # même découpage et même ordre des modalités que l'EDA
+
 
 def croiser(d: pd.DataFrame, a: str, b: str, sep: str = " | ") -> pd.Series:
     """Variable croisée a × b : une modalité par combinaison observée, libellée « valeur_a | valeur_b »."""
@@ -86,7 +88,8 @@ def groupe_police(d: pd.DataFrame, col: str = "IDpol") -> pd.Series:
 def plis_groupes(groupes: pd.Series, n_plis: int = 5, graine: int = 2026) -> pd.Series:
     """Numéro de pli (0 à n_plis - 1) par ligne : chaque groupe entier tombe dans un seul pli.
 
-    Les groupes sont mélangés (graine fixe, résultat reproductible) puis répartis pour équilibrer le nombre de lignes.
+    Les groupes sont mélangés (graine fixe, résultat reproductible), puis répartis du plus gros au plus petit
+    dans le pli le moins rempli, pour équilibrer le nombre de lignes.
     """
     taille = groupes.value_counts()
     ordre = taille.sample(frac=1, random_state=graine)          # mélange des groupes
@@ -125,14 +128,13 @@ def observe_vs_predit(d: pd.DataFrame, col: str, observe: str, predit: str, poid
     relativités, pas le niveau. Le ratio O/P est accompagné d'un intervalle ±2σ approché (Poisson, sur les
     sinistres de la modalité) quand la colonne `nb_sinistres_RC` est présente.
     """
-    from eda_rc import _order, bins   # même découpage et même ordre que l'EDA
     w = d[poids]
     k = (w * d[observe]).sum() / (w * d[predit]).sum() if aligner else 1.0
     x = bins(d, col, n_bins)
     g = d.assign(_x=x, _o=w * d[observe], _p=w * d[predit] * k, _e=w * d["Exposure"],
                  _n=w * d.get("nb_sinistres_RC", 0)).groupby("_x", observed=True)
     t = pd.DataFrame({"exposition": g._e.sum(), "observé": g._o.sum(), "prédit": g._p.sum(), "sinistres": g._n.sum()})
-    t = t.loc[_order(list(t.index), d, col)]
+    t = t.loc[ordre_modalites(list(t.index), d, col)]
     t["observé / expo"] = t["observé"] / t.exposition
     t["prédit / expo"] = t["prédit"] / t.exposition
     t["O/P"] = t["observé"] / t["prédit"]
