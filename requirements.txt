@@ -1,0 +1,12 @@
+# Versions utilisées (Python 3.11) le 04/12/2026
+pandas==2.2.2
+numpy==2.3.5
+pyarrow==22.0.0
+plotly==7.1.0
+scikit-learn==1.9.1
+lightgbm==4.7.0
+scipy
+jupyter
+nbformat==5.11.1
+nbclient==0.11.0
+ipykernel

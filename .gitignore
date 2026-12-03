@@ -1,0 +1,14 @@
+# Liste blanche : on ignore TOUT, puis on n'autorise que les fichiers du projet.
+# (le dossier contient aussi des clés privées dans creds/ et d'autres notebooks : ils ne doivent jamais être versionnés)
+*
+!.gitignore
+!README.md
+!requirements.txt
+!Pricng_project.ipynb
+!Pricng_project_v2.ipynb
+!eda_rc.py
+!prep_rc.py
+!data/
+!data/pricing_train.parquet
+!analyses/
+!analyses/*.py
